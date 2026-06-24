@@ -18,16 +18,16 @@ log = logging.getLogger(__name__)
 app = FastAPI(
     title="ML Pipeline API",
     description=(
-        "Breast cancer classification pipeline — auto-selects the best model "
-        "(RandomForest / LogisticRegression / SVM) by 5-fold CV AUC on the "
-        "Wisconsin Breast Cancer dataset."
+        "News topic classification pipeline — auto-selects the best model "
+        "(RandomForest / LogisticRegression / SGDClassifier) by 5-fold CV macro-OVR AUC "
+        "on the 20 Newsgroups dataset (Space / Sports / Politics / Technology)."
     ),
-    version="2.0.0",
+    version="3.0.0",
 )
 
 
 class PredictRequest(BaseModel):
-    features: list[float]
+    text: str
 
 
 class PredictResponse(BaseModel):
@@ -57,13 +57,10 @@ def health() -> dict:
 
 @app.post("/predict", response_model=PredictResponse)
 def predict_endpoint(req: PredictRequest) -> PredictResponse:
-    if len(req.features) != 30:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Expected 30 features, got {len(req.features)}",
-        )
+    if not req.text.strip():
+        raise HTTPException(status_code=422, detail="text must not be empty")
     try:
-        return predict(req.features)
+        return predict(req.text)
     except FileNotFoundError:
         raise HTTPException(
             status_code=503,
@@ -76,15 +73,14 @@ def explain(
     feature_index: Optional[int] = Query(
         default=None,
         ge=0,
-        le=29,
-        description="Return importance for a single feature (0–29). Omit to return all top-10.",
+        le=1999,
+        description="Return importance for a single TF-IDF feature (0–1999). Omit to return all top-10.",
     ),
 ) -> ExplainResponse:
-    """
-    Return model explanation: which model was selected, its CV AUC vs alternatives,
-    and permutation-based feature importances ranked by impact on test AUC.
+    """Return model explanation: which model was selected, its CV AUC vs alternatives,
+    and permutation-based feature importances ranked by impact on test accuracy.
 
-    Optionally filter to a single feature by 0-based index.
+    Optionally filter to a single feature by 0-based vocabulary index.
     """
     try:
         with open(f"{MODEL_DIR}/params.json") as f:
@@ -109,8 +105,15 @@ def explain(
     ]
 
     if feature_index is not None:
-        from sklearn.datasets import load_breast_cancer
-        feature_names = list(load_breast_cancer().feature_names)
+        try:
+            with open(f"{MODEL_DIR}/feature_names.json") as f:
+                feature_names = json.load(f)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="feature_names.json not found. Run: python run_pipeline.py",
+            ) from exc
+
         if feature_index >= len(feature_names):
             raise HTTPException(status_code=422, detail="feature_index out of range")
         target_name = feature_names[feature_index]

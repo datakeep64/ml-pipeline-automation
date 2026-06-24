@@ -4,8 +4,7 @@ import logging
 import numpy as np
 import joblib
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from sklearn.svm import SVC
+from sklearn.linear_model import LogisticRegression, SGDClassifier
 from sklearn.model_selection import cross_val_score
 
 DATA_DIR = "data"
@@ -13,16 +12,18 @@ MODEL_DIR = "model"
 
 log = logging.getLogger(__name__)
 
-# Candidate models evaluated by 5-fold CV AUC; winner is saved
+# Three candidate models suited to high-dimensional TF-IDF text features.
+# SGDClassifier replaces kernel-SVM: equivalent linear discriminant but
+# O(n) training — important when the corpus grows to millions of articles.
 _CANDIDATES = {
     "RandomForest": RandomForestClassifier(
         n_estimators=100, max_depth=10, random_state=42, n_jobs=-1
     ),
     "LogisticRegression": LogisticRegression(
-        max_iter=1000, random_state=42, n_jobs=-1
+        max_iter=1000, random_state=42
     ),
-    "SVM": SVC(
-        kernel="rbf", probability=True, random_state=42
+    "SGDClassifier": SGDClassifier(
+        loss="log_loss", max_iter=1000, random_state=42, n_jobs=-1
     ),
 }
 
@@ -31,9 +32,9 @@ def _select_best(X_train: np.ndarray, y_train: np.ndarray) -> tuple[str, object,
     """Run 5-fold CV AUC for each candidate and return (name, model, comparison_dict)."""
     results = {}
     for name, model in _CANDIDATES.items():
-        scores = cross_val_score(model, X_train, y_train, cv=5, scoring="roc_auc", n_jobs=-1)
+        scores = cross_val_score(model, X_train, y_train, cv=5, scoring="roc_auc_ovr", n_jobs=-1)
         results[name] = {"mean": round(float(scores.mean()), 4), "std": round(float(scores.std()), 4)}
-        log.info("%-22s CV AUC: %.4f ± %.4f", name, scores.mean(), scores.std())
+        log.info("%-22s CV AUC-OVR: %.4f ± %.4f", name, scores.mean(), scores.std())
 
     best_name = max(results, key=lambda k: results[k]["mean"])
     log.info("Best model: %s (AUC %.4f)", best_name, results[best_name]["mean"])

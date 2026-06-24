@@ -2,7 +2,6 @@ import json
 import logging
 import numpy as np
 import joblib
-from sklearn.datasets import load_breast_cancer
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import (
     classification_report,
@@ -23,18 +22,20 @@ def evaluate() -> dict:
     X_test = np.load(f"{DATA_DIR}/X_test.npy")
     y_test = np.load(f"{DATA_DIR}/y_test.npy")
     X_train = np.load(f"{DATA_DIR}/X_train.npy")
-    y_train = np.load(f"{DATA_DIR}/y_train.npy")
     model = joblib.load(f"{MODEL_DIR}/model.pkl")
 
-    y_pred = model.predict(X_test)
-    y_prob = model.predict_proba(X_test)[:, 1]
+    with open(f"{MODEL_DIR}/label_names.json") as f:
+        label_names = json.load(f)
+    with open(f"{MODEL_DIR}/feature_names.json") as f:
+        feature_names = json.load(f)
 
-    auc = round(float(roc_auc_score(y_test, y_prob)), 4)
-    f1 = round(float(f1_score(y_test, y_pred)), 4)
+    y_pred = model.predict(X_test)
+    y_prob = model.predict_proba(X_test)
+
+    auc = round(float(roc_auc_score(y_test, y_prob, multi_class="ovr", average="macro")), 4)
+    f1 = round(float(f1_score(y_test, y_pred, average="macro")), 4)
     acc = round(float(accuracy_score(y_test, y_pred)), 4)
     cm = confusion_matrix(y_test, y_pred).tolist()
-
-    feature_names = list(load_breast_cancer().feature_names)
 
     # Built-in importance (tree-based only; absent for LR / SVM)
     builtin_features = []
@@ -46,7 +47,10 @@ def evaluate() -> dict:
         ]
 
     # Permutation importance — works for any estimator; more reliable than built-in
-    perm = permutation_importance(model, X_test, y_test, n_repeats=10, random_state=42, n_jobs=-1)
+    perm = permutation_importance(
+        model, X_test, y_test, n_repeats=10, random_state=42, n_jobs=-1,
+        scoring="accuracy",
+    )
     perm_features = [
         {
             "feature": feature_names[i],
@@ -68,15 +72,15 @@ def evaluate() -> dict:
     with open(f"{MODEL_DIR}/metrics.json", "w") as f:
         json.dump(metrics, f, indent=2)
 
-    log.info("AUC: %s | F1: %s | Accuracy: %s", auc, f1, acc)
-    log.info("Confusion matrix (TN/FP/FN/TP): %s", cm)
+    log.info("AUC (macro-OVR): %s | F1 (macro): %s | Accuracy: %s", auc, f1, acc)
+    log.info("Confusion matrix:\n%s", np.array(cm))
     log.info(
         "\n%s",
-        classification_report(y_test, y_pred, target_names=["Malignant", "Benign"]),
+        classification_report(y_test, y_pred, target_names=label_names),
     )
     log.info("Top 5 features by permutation importance:")
     for feat in perm_features[:5]:
-        log.info("  %-35s %.4f ± %.4f", feat["feature"], feat["importance_mean"], feat["importance_std"])
+        log.info("  %-25s %.4f ± %.4f", feat["feature"], feat["importance_mean"], feat["importance_std"])
 
     if auc < AUC_THRESHOLD:
         raise ValueError(f"AUC {auc} below threshold {AUC_THRESHOLD} — pipeline failed")

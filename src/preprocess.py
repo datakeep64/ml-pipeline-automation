@@ -1,55 +1,88 @@
 import os
+import json
 import logging
 import numpy as np
 import joblib
-from sklearn.datasets import load_breast_cancer
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.datasets import fetch_20newsgroups
+from sklearn.feature_extraction.text import TfidfVectorizer
 
 DATA_DIR = "data"
 MODEL_DIR = "model"
 
 log = logging.getLogger(__name__)
 
+# Four well-separated news topic categories from the 20 Newsgroups corpus.
+# Removing headers/footers/quotes forces the model to learn from article body,
+# not newsgroup metadata — closer to real editorial classification.
+CATEGORIES = ["sci.space", "rec.sport.hockey", "talk.politics.misc", "comp.graphics"]
+LABEL_NAMES = ["Space", "Sports", "Politics", "Technology"]
+MAX_FEATURES = 2000
 
-def load_and_split(test_size: float = 0.2, random_state: int = 42):
-    data = load_breast_cancer()
-    X, y = data.data, data.target
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=random_state, stratify=y
+
+def load_and_split() -> tuple:
+    """Fetch 20 Newsgroups train/test splits for the four topic categories.
+
+    Returns (texts_train, texts_test, y_train, y_test, label_names).
+    """
+    remove = ("headers", "footers", "quotes")
+    train_raw = fetch_20newsgroups(subset="train", categories=CATEGORIES, remove=remove)
+    test_raw = fetch_20newsgroups(subset="test", categories=CATEGORIES, remove=remove)
+    return (
+        train_raw.data,
+        test_raw.data,
+        train_raw.target,
+        test_raw.target,
+        LABEL_NAMES,
     )
-    return X_train, X_test, y_train, y_test, data.feature_names
 
 
-def scale(X_train: np.ndarray, X_test: np.ndarray):
-    scaler = StandardScaler()
-    return scaler.fit_transform(X_train), scaler.transform(X_test), scaler
+def vectorize(
+    texts_train: list[str], texts_test: list[str]
+) -> tuple[np.ndarray, np.ndarray, TfidfVectorizer]:
+    """Fit TF-IDF on training texts and transform both splits.
+
+    Returns (X_train, X_test, fitted_vectorizer).
+    """
+    vec = TfidfVectorizer(max_features=MAX_FEATURES, sublinear_tf=True, min_df=2)
+    X_train = vec.fit_transform(texts_train).toarray()
+    X_test = vec.transform(texts_test).toarray()
+    return X_train, X_test, vec
 
 
 def run() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(MODEL_DIR, exist_ok=True)
 
-    X_train, X_test, y_train, y_test, feature_names = load_and_split()
-    X_train_s, X_test_s, scaler = scale(X_train, X_test)
+    texts_train, texts_test, y_train, y_test, label_names = load_and_split()
+    X_train, X_test, vec = vectorize(texts_train, texts_test)
 
-    assert not np.any(np.isnan(X_train_s)), "NaN values in training data after scaling"
-    assert not np.any(np.isnan(X_test_s)), "NaN values in test data after scaling"
-    assert X_train_s.shape[1] == 30, f"Expected 30 features, got {X_train_s.shape[1]}"
-    assert len(np.unique(y_train)) == 2, "Expected binary labels in training set"
+    assert not np.any(np.isnan(X_train)), "NaN values in training data"
+    assert not np.any(np.isnan(X_test)), "NaN values in test data"
+    assert X_train.shape[1] == MAX_FEATURES, (
+        f"Expected {MAX_FEATURES} features, got {X_train.shape[1]}"
+    )
+    assert len(np.unique(y_train)) == len(CATEGORIES), (
+        f"Expected {len(CATEGORIES)} classes, got {len(np.unique(y_train))}"
+    )
 
-    np.save(f"{DATA_DIR}/X_train.npy", X_train_s)
-    np.save(f"{DATA_DIR}/X_test.npy", X_test_s)
+    np.save(f"{DATA_DIR}/X_train.npy", X_train)
+    np.save(f"{DATA_DIR}/X_test.npy", X_test)
     np.save(f"{DATA_DIR}/y_train.npy", y_train)
     np.save(f"{DATA_DIR}/y_test.npy", y_test)
-    joblib.dump(scaler, f"{MODEL_DIR}/scaler.pkl")
+
+    joblib.dump(vec, f"{MODEL_DIR}/vectorizer.pkl")
+    with open(f"{MODEL_DIR}/label_names.json", "w") as f:
+        json.dump(label_names, f)
+    with open(f"{MODEL_DIR}/feature_names.json", "w") as f:
+        json.dump(vec.get_feature_names_out().tolist(), f)
 
     log.info(
-        "Preprocessed: %d train, %d test | %d features | class balance (train): %s",
-        X_train_s.shape[0],
-        X_test_s.shape[0],
-        X_train_s.shape[1],
-        np.bincount(y_train),
+        "Preprocessed: %d train, %d test | %d TF-IDF features | %d classes | labels: %s",
+        X_train.shape[0],
+        X_test.shape[0],
+        X_train.shape[1],
+        len(CATEGORIES),
+        label_names,
     )
 
 
