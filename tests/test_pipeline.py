@@ -27,7 +27,7 @@ def test_stratified_split_class_balance():
     X_train, X_test, y_train, y_test, _ = load_and_split()
     train_ratio = np.mean(y_train)
     test_ratio = np.mean(y_test)
-    assert abs(train_ratio - test_ratio) < 0.05, "Stratification failed — class ratio differs significantly"
+    assert abs(train_ratio - test_ratio) < 0.05
 
 
 def test_scale_zero_mean():
@@ -65,7 +65,7 @@ def test_both_classes_present():
 # ── Integration test ──────────────────────────────────────────────────────────
 
 def test_full_pipeline(tmp_path, monkeypatch):
-    """Runs preprocess → train → evaluate end-to-end in a temporary directory."""
+    """End-to-end: preprocess → multi-model selection → evaluate with permutation importance."""
     monkeypatch.chdir(tmp_path)
 
     from src.preprocess import run as preprocess
@@ -77,10 +77,18 @@ def test_full_pipeline(tmp_path, monkeypatch):
     assert (tmp_path / "data" / "X_train.npy").exists()
     assert (tmp_path / "model" / "scaler.pkl").exists()
 
-    train()
+    model = train()
 
     assert (tmp_path / "model" / "model.pkl").exists()
-    assert (tmp_path / "model" / "params.json").exists()
+    params_path = tmp_path / "model" / "params.json"
+    assert params_path.exists()
+
+    import json
+    params = json.loads(params_path.read_text())
+    assert "model" in params, "params.json must record which model was selected"
+    assert "model_comparison" in params, "params.json must have comparison across all candidates"
+    assert len(params["model_comparison"]) == 3, "Expected comparison of 3 models"
+    assert params["cv_auc_mean"] >= 0.9, "Selected model must have CV AUC >= 0.90"
 
     metrics = evaluate()
 
@@ -89,3 +97,9 @@ def test_full_pipeline(tmp_path, monkeypatch):
     assert "confusion_matrix" in metrics
     assert "top_features" in metrics
     assert len(metrics["top_features"]) == 10
+    assert "permutation_importance" in metrics, "metrics.json must include permutation importance"
+    assert len(metrics["permutation_importance"]) == 10
+    for item in metrics["permutation_importance"]:
+        assert "feature" in item
+        assert "importance_mean" in item
+        assert "importance_std" in item

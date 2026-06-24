@@ -1,4 +1,5 @@
 import os
+import logging
 import numpy as np
 import joblib
 from sklearn.datasets import load_breast_cancer
@@ -7,6 +8,8 @@ from sklearn.preprocessing import StandardScaler
 
 DATA_DIR = "data"
 MODEL_DIR = "model"
+
+log = logging.getLogger(__name__)
 
 
 def load_and_split(test_size: float = 0.2, random_state: int = 42):
@@ -30,7 +33,6 @@ def run() -> None:
     X_train, X_test, y_train, y_test, feature_names = load_and_split()
     X_train_s, X_test_s, scaler = scale(X_train, X_test)
 
-    # Validate before saving — catch data issues early
     assert not np.any(np.isnan(X_train_s)), "NaN values in training data after scaling"
     assert not np.any(np.isnan(X_test_s)), "NaN values in test data after scaling"
     assert X_train_s.shape[1] == 30, f"Expected 30 features, got {X_train_s.shape[1]}"
@@ -42,12 +44,15 @@ def run() -> None:
     np.save(f"{DATA_DIR}/y_test.npy", y_test)
     joblib.dump(scaler, f"{MODEL_DIR}/scaler.pkl")
 
-    print(
-        f"Preprocessed: {X_train_s.shape[0]} train, {X_test_s.shape[0]} test | "
-        f"{X_train_s.shape[1]} features | "
-        f"class balance (train): {np.bincount(y_train)}"
+    log.info(
+        "Preprocessed: %d train, %d test | %d features | class balance (train): %s",
+        X_train_s.shape[0],
+        X_test_s.shape[0],
+        X_train_s.shape[1],
+        np.bincount(y_train),
     )
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(name)s  %(message)s")
     run()
